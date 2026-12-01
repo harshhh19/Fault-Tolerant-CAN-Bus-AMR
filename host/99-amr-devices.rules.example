@@ -1,0 +1,13 @@
+# Host-side udev rules giving stable names /dev/amr_mcu and /dev/amr_lidar.
+# Find your values with:  udevadm info -a -n /dev/ttyUSB0 | grep -E 'idVendor|idProduct|serial'
+# Install on the HOST (Linux, or the WSL distro with systemd):
+#   sudo cp host/99-amr-devices.rules.example /etc/udev/rules.d/99-amr-devices.rules
+#   sudo udevadm control --reload && sudo udevadm trigger
+#
+# Many boards share the same VID:PID (e.g. CP2102 = 10c4:ea60), so match on serial when possible.
+
+# STM32/ESP32 MCU link (replace serial)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_MCU_SERIAL", SYMLINK+="amr_mcu", MODE="0666"
+
+# LiDAR (replace serial)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="REPLACE_LIDAR_SERIAL", SYMLINK+="amr_lidar", MODE="0666"

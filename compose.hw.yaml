@@ -1,0 +1,8 @@
+# Real-hardware passthrough (STM32/ESP32 serial, LiDAR, SocketCAN, hotplug).
+# Disable for sim-only work with:  AMR_HW=0 ./dev.sh up
+services:
+  amr:
+    privileged: true
+    volumes:
+      - /dev:/dev
+      - /run/udev:/run/udev:ro

@@ -1,0 +1,16 @@
+# Windows 11 / WSL2 (WSLg). Rendering goes through Mesa's D3D12 backend on
+# /dev/dxg, which uses the Windows NVIDIA/AMD/Intel driver. Run from inside WSL.
+services:
+  amr:
+    environment:
+      WAYLAND_DISPLAY: ${WAYLAND_DISPLAY:-wayland-0}
+      XDG_RUNTIME_DIR: /mnt/wslg/runtime-dir
+      PULSE_SERVER: /mnt/wslg/PulseServer
+      LD_LIBRARY_PATH: /usr/lib/wsl/lib
+      MESA_D3D12_DEFAULT_ADAPTER_NAME: ${MESA_D3D12_DEFAULT_ADAPTER_NAME:-NVIDIA}
+      GALLIUM_DRIVER: d3d12
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      - /mnt/wslg:/mnt/wslg
+      - /usr/lib/wsl:/usr/lib/wsl:ro

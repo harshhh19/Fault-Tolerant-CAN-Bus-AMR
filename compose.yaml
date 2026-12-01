@@ -1,0 +1,44 @@
+# Base service. dev.sh layers the overlays on top automatically:
+#   compose.hw.yaml      privileged + /dev passthrough (MCU, LiDAR, CAN)
+#   compose.nvidia.yaml  NVIDIA GPU on Linux (nvidia-container-toolkit)
+#   compose.wslg.yaml    Windows 11 / WSL2 display + GPU (WSLg, /dev/dxg)
+name: amr-dev
+
+services:
+  amr:
+    image: amr-dev:jazzy
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        USER_UID: ${HOST_UID:-1000}
+        USER_GID: ${HOST_GID:-1000}
+    container_name: amr-dev
+    hostname: amr-dev
+    init: true
+    stdin_open: true
+    tty: true
+    network_mode: host
+    ipc: host
+    command: sleep infinity
+    environment:
+      DISPLAY: ${DISPLAY:-:0}
+      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-0}
+      ROS_AUTOMATIC_DISCOVERY_RANGE: ${ROS_AUTOMATIC_DISCOVERY_RANGE:-SUBNET}
+      RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
+      QT_X11_NO_MITSHM: "1"
+      QT_QPA_PLATFORM: xcb
+    group_add:
+      - "${GID_VIDEO:-44}"
+      - "${GID_RENDER:-109}"
+      - "${GID_SERIAL:-20}"
+      - "${GID_INPUT:-104}"
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ./workspace:/home/dev/ws
+      - ccache:/home/dev/.ccache
+      - gz-cache:/home/dev/.gz
+
+volumes:
+  ccache:
+  gz-cache:
