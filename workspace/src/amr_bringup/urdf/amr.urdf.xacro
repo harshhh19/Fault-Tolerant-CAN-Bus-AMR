@@ -1,0 +1,317 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="amr">
+
+  <!-- Launch-time arguments for Sim-to-Real parity -->
+  <xacro:arg name="use_sim" default="true"/>
+  <xacro:arg name="can_interface" default="can0"/>
+  <xacro:arg name="can_timeout_ms" default="100"/>
+  <xacro:arg name="controllers_yaml" default="$(find amr_bringup)/config/controllers.yaml"/>
+
+  <!-- Physical robot dimensions (meters / kg) -->
+  <xacro:property name="chassis_length" value="0.46"/>
+  <xacro:property name="chassis_width" value="0.34"/>
+  <xacro:property name="chassis_height" value="0.14"/>
+  <xacro:property name="chassis_mass" value="8.0"/>
+
+  <xacro:property name="wheel_radius" value="0.065"/>
+  <xacro:property name="wheel_width" value="0.036"/>
+  <xacro:property name="wheel_mass" value="0.6"/>
+  <xacro:property name="wheel_separation" value="0.38"/>
+  <xacro:property name="wheel_z_offset" value="0.0"/>
+
+  <xacro:property name="caster_radius" value="0.025"/>
+  <xacro:property name="caster_mass" value="0.15"/>
+  <xacro:property name="caster_x_offset" value="0.17"/>
+
+  <!-- Materials -->
+  <material name="dark_grey">
+    <color rgba="0.18 0.20 0.22 1.0"/>
+  </material>
+  <material name="accent_blue">
+    <color rgba="0.10 0.45 0.85 1.0"/>
+  </material>
+  <material name="rubber_black">
+    <color rgba="0.08 0.08 0.08 1.0"/>
+  </material>
+  <material name="lidar_red">
+    <color rgba="0.80 0.15 0.15 1.0"/>
+  </material>
+
+  <!-- Inertia helpers -->
+  <xacro:macro name="box_inertia" params="m x y z">
+    <inertia ixx="${m*(y*y+z*z)/12.0}" ixy="0" ixz="0"
+             iyy="${m*(x*x+z*z)/12.0}" iyz="0"
+             izz="${m*(x*x+y*y)/12.0}"/>
+  </xacro:macro>
+
+  <xacro:macro name="cylinder_inertia" params="m r h">
+    <inertia ixx="${m*(3*r*r+h*h)/12.0}" ixy="0" ixz="0"
+             iyy="${m*(3*r*r+h*h)/12.0}" iyz="0"
+             izz="${m*r*r/2.0}"/>
+  </xacro:macro>
+
+  <xacro:macro name="sphere_inertia" params="m r">
+    <inertia ixx="${2.0*m*r*r/5.0}" ixy="0" ixz="0"
+             iyy="${2.0*m*r*r/5.0}" iyz="0"
+             izz="${2.0*m*r*r/5.0}"/>
+  </xacro:macro>
+
+  <!-- Base Footprint (ground plane) -->
+  <link name="base_footprint"/>
+
+  <joint name="base_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 ${wheel_radius}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Chassis -->
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 ${chassis_height/2.0}" rpy="0 0 0"/>
+      <geometry>
+        <box size="${chassis_length} ${chassis_width} ${chassis_height}"/>
+      </geometry>
+      <material name="dark_grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${chassis_height/2.0}" rpy="0 0 0"/>
+      <geometry>
+        <box size="${chassis_length} ${chassis_width} ${chassis_height}"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 ${chassis_height/2.0}" rpy="0 0 0"/>
+      <mass value="${chassis_mass}"/>
+      <xacro:box_inertia m="${chassis_mass}" x="${chassis_length}" y="${chassis_width}" z="${chassis_height}"/>
+    </inertial>
+  </link>
+
+  <!-- Drive Wheels -->
+  <xacro:macro name="drive_wheel" params="prefix y_sign">
+    <link name="${prefix}_wheel_link">
+      <visual>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+        <material name="rubber_black"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${wheel_width}"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <mass value="${wheel_mass}"/>
+        <xacro:cylinder_inertia m="${wheel_mass}" r="${wheel_radius}" h="${wheel_width}"/>
+      </inertial>
+    </link>
+
+    <joint name="${prefix}_wheel_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="${prefix}_wheel_link"/>
+      <origin xyz="0 ${y_sign * wheel_separation / 2.0} ${wheel_z_offset}" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <dynamics damping="0.05" friction="0.05"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:drive_wheel prefix="left" y_sign="1.0"/>
+  <xacro:drive_wheel prefix="right" y_sign="-1.0"/>
+
+  <!-- Passive Casters -->
+  <xacro:macro name="caster_wheel" params="prefix x_sign">
+    <link name="${prefix}_caster_link">
+      <visual>
+        <geometry>
+          <sphere radius="${caster_radius}"/>
+        </geometry>
+        <material name="accent_blue"/>
+      </visual>
+      <collision>
+        <geometry>
+          <sphere radius="${caster_radius}"/>
+        </geometry>
+      </collision>
+      <inertial>
+        <mass value="${caster_mass}"/>
+        <xacro:sphere_inertia m="${caster_mass}" r="${caster_radius}"/>
+      </inertial>
+    </link>
+
+    <joint name="${prefix}_caster_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="${prefix}_caster_link"/>
+      <origin xyz="${x_sign * caster_x_offset} 0 ${-(wheel_radius - caster_radius)}" rpy="0 0 0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:caster_wheel prefix="front" x_sign="1.0"/>
+  <xacro:caster_wheel prefix="rear" x_sign="-1.0"/>
+
+  <!-- 2D LiDAR -->
+  <link name="lidar_link">
+    <visual>
+      <geometry>
+        <cylinder radius="0.038" length="0.045"/>
+      </geometry>
+      <material name="lidar_red"/>
+    </visual>
+    <collision>
+      <geometry>
+        <cylinder radius="0.038" length="0.045"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="0.2"/>
+      <xacro:cylinder_inertia m="0.2" r="0.038" h="0.045"/>
+    </inertial>
+  </link>
+
+  <joint name="lidar_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="lidar_link"/>
+    <origin xyz="0.12 0 ${chassis_height + 0.025}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- IMU -->
+  <link name="imu_link">
+    <visual>
+      <geometry>
+        <box size="0.025 0.025 0.01"/>
+      </geometry>
+      <material name="accent_blue"/>
+    </visual>
+    <inertial>
+      <mass value="0.05"/>
+      <xacro:box_inertia m="0.05" x="0.025" y="0.025" z="0.01"/>
+    </inertial>
+  </link>
+
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="0 0 ${chassis_height + 0.005}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- ros2_control Hardware Interface (Sim vs SocketCAN) -->
+  <ros2_control name="amr_hardware_system" type="system">
+    <hardware>
+      <xacro:if value="$(arg use_sim)">
+        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      </xacro:if>
+      <xacro:unless value="$(arg use_sim)">
+        <plugin>amr_hardware/SocketCanSystemInterface</plugin>
+        <param name="can_interface">$(arg can_interface)</param>
+        <param name="can_timeout_ms">$(arg can_timeout_ms)</param>
+        <param name="wheel_radius">${wheel_radius}</param>
+        <param name="wheel_separation">${wheel_separation}</param>
+      </xacro:unless>
+    </hardware>
+
+    <joint name="left_wheel_joint">
+      <command_interface name="velocity">
+        <param name="min">-20.0</param>
+        <param name="max">20.0</param>
+      </command_interface>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+
+    <joint name="right_wheel_joint">
+      <command_interface name="velocity">
+        <param name="min">-20.0</param>
+        <param name="max">20.0</param>
+      </command_interface>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+  </ros2_control>
+
+  <!-- Gazebo Harmonic Plugins (only when use_sim:=true) -->
+  <xacro:if value="$(arg use_sim)">
+    <gazebo reference="front_caster_link">
+      <mu1>0.001</mu1>
+      <mu2>0.001</mu2>
+    </gazebo>
+    <gazebo reference="rear_caster_link">
+      <mu1>0.001</mu1>
+      <mu2>0.001</mu2>
+    </gazebo>
+    <gazebo reference="left_wheel_link">
+      <mu1>1.2</mu1>
+      <mu2>1.2</mu2>
+    </gazebo>
+    <gazebo reference="right_wheel_link">
+      <mu1>1.2</mu1>
+      <mu2>1.2</mu2>
+    </gazebo>
+
+    <gazebo reference="lidar_link">
+      <sensor name="lidar" type="gpu_lidar">
+        <always_on>true</always_on>
+        <visualize>true</visualize>
+        <update_rate>10</update_rate>
+        <topic>scan</topic>
+        <gz_frame_id>lidar_link</gz_frame_id>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>360</samples>
+              <resolution>1</resolution>
+              <min_angle>-3.14159</min_angle>
+              <max_angle>3.14159</max_angle>
+            </horizontal>
+          </scan>
+          <range>
+            <min>0.12</min>
+            <max>12.0</max>
+            <resolution>0.01</resolution>
+          </range>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>0.01</stddev>
+          </noise>
+        </lidar>
+      </sensor>
+    </gazebo>
+
+    <gazebo reference="imu_link">
+      <sensor name="imu_sensor" type="imu">
+        <always_on>true</always_on>
+        <update_rate>100</update_rate>
+        <topic>imu/data</topic>
+        <gz_frame_id>imu_link</gz_frame_id>
+        <imu>
+          <angular_velocity>
+            <z>
+              <noise type="gaussian">
+                <mean>0.0</mean>
+                <stddev>0.005</stddev>
+              </noise>
+            </z>
+          </angular_velocity>
+          <linear_acceleration>
+            <x>
+              <noise type="gaussian">
+                <mean>0.0</mean>
+                <stddev>0.02</stddev>
+              </noise>
+            </x>
+          </linear_acceleration>
+        </imu>
+      </sensor>
+    </gazebo>
+
+    <gazebo>
+      <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+        <parameters>$(arg controllers_yaml)</parameters>
+      </plugin>
+    </gazebo>
+  </xacro:if>
+
+</robot>

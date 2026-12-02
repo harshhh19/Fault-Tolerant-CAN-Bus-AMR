@@ -1,5 +1,9 @@
 workspace/build/
 workspace/install/
 workspace/log/
+**/__pycache__/
+*.pyc
+.vscode/
+firmware/**/build/
 
 .env

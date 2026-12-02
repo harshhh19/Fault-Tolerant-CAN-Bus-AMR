@@ -1,0 +1,9 @@
+<library path="amr_hardware">
+  <class name="amr_hardware/SocketCanSystemInterface"
+         type="amr_hardware::SocketCanSystemInterface"
+         base_class_type="hardware_interface::SystemInterface">
+    <description>
+      Fault-tolerant SocketCAN ros2_control SystemInterface for differential-drive AMR.
+    </description>
+  </class>
+</library>
