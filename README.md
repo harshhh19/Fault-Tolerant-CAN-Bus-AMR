@@ -1,65 +1,86 @@
-# amr-dev: ROS 2 Jazzy + Gazebo Harmonic container
+# Fault-Tolerant, CAN-Bus Autonomous Mobile Robot (AMR)
 
-One image, one launcher, same behaviour on Linux (CachyOS/Arch/Ubuntu) and Windows 11 (WSL2).
-Stack: `osrf/ros:jazzy-desktop`, Gazebo Harmonic, `ros2_control` + `gz_ros2_control`, Nav2,
-slam_toolbox, robot_localization, CycloneDDS, MCAP, serial/CAN/USB tools, gdb/valgrind, ccache.
+A ROS 2 Jazzy Autonomous Mobile Robot stack with **Sim-to-Real parity** (`use_sim:=true/false`), a custom **C++ `ros2_control` SocketCAN `SystemInterface`**, **`robot_localization` EKF + Nav2**, a **lifecycle safety supervisor (`/diagnostics`)**, and **ESP32 FreeRTOS + TWAI (CAN 2.0B)** motor-controller firmware.
 
-## Quick start
+For a deep dive into the system architecture, CAN protocol, and roadmap, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
-```bash
-./dev.sh            # first run builds the image (~10-20 min), then drops you in a shell
-./dev.sh doctor     # host checks + in-container self test (add --sim for a headless Gazebo run)
+---
+
+## Highlights
+
+- **Sim-to-Real Parity (`use_sim:=true/false`)**: One launch file ([`amr.launch.py`](workspace/src/amr_bringup/launch/amr.launch.py)) toggles between Gazebo Harmonic (`gz_ros2_control`) and physical SocketCAN hardware (`amr_hardware/SocketCanSystemInterface`).
+- **SocketCAN Hardware Interface (`amr_hardware`)**: Non-blocking Linux `PF_CAN` `SystemInterface` (`0x101` velocity command + E-STOP, `0x201` wheel velocity + MCU state/heartbeat, `0x202` 32-bit encoder positions) with RX timeout fault latching and `/diagnostics` reporting.
+- **Fault-Injection & Lifecycle Safety (`amr_safety`)**: Monitors `/scan` timeout, `/odometry/filtered` timeout & EKF covariance, wheel slip (`|odom_wz - imu_wz|`), and CAN bus health—engaging `/safety/estop` via `twist_mux` on any fault. Includes `vcan_mcu_sim` for host-only fault-injection demos over `vcan0`.
+- **ESP32 FreeRTOS + TWAI Firmware (`firmware/esp32_amr_mcu`)**: 200 Hz PID velocity loop, hardware quadrature encoder decoding (`pulse_cnt`), 100 Hz TWAI CAN communication, 150 ms CAN command watchdog, and ESP32 Task Watchdog Timer (TWDT).
+
+---
+
+## Repository Layout
+
+```text
+├── ARCHITECTURE.md                  # Detailed architecture, CAN protocol & roadmap
+├── firmware/esp32_amr_mcu/          # ESP-IDF FreeRTOS + TWAI + PCNT motor firmware
+├── workspace/src/
+│   ├── amr_bringup/                 # URDF/Xacro, Gazebo Harmonic world, EKF, Nav2, RViz2, launch
+│   ├── amr_hardware/                # C++ SocketCAN SystemInterface + vcan_mcu_sim
+│   └── amr_safety/                  # Lifecycle safety supervisor + /diagnostics monitor
+├── compose.yaml / dev.sh / dev.ps1  # Reproducible ROS 2 Jazzy + Gazebo Harmonic Docker dev env
+└── docker/                          # Dockerfile, CycloneDDS config, container entrypoint
 ```
 
-Put ROS packages in `workspace/src/`. Inside the container:
+---
+
+## Quick Start (Docker Dev Environment)
 
 ```bash
-rdi          # rosdep install
-cb           # colcon build --symlink-install (ccache enabled)
-ros2 launch gz_ros2_control_demos diff_drive_example.launch.py   # GUI smoke test
+./dev.sh            # builds image on first run, then drops you into /home/dev/ws
 ```
 
-`build/ install/ log/` live in `workspace/` on the host, owned by your UID (no root-owned files).
-
-## Linux (CachyOS)
+Inside the container:
 
 ```bash
-sudo pacman -S docker docker-compose nvidia-container-toolkit xorg-xhost
-sudo nvidia-ctk runtime configure --runtime=docker
-sudo systemctl enable --now docker
-sudo usermod -aG docker $USER      # log out/in once
+cb                  # colcon build --symlink-install (ccache enabled)
+source install/setup.bash
 ```
 
-`dev.sh` runs `xhost +local:docker` for you and enables the NVIDIA overlay automatically when
-`nvidia-smi` and the toolkit are found. On a Wayland session the GUI runs through XWayland.
-Force a mode with `AMR_GPU=none ./dev.sh` or `AMR_GPU=nvidia ./dev.sh`.
+### 1. Run in Gazebo Harmonic (`use_sim:=true`)
 
-## Windows 11
+```bash
+ros2 launch amr_bringup amr.launch.py use_sim:=true slam:=true nav:=true
+```
 
-1. `wsl --install -d Ubuntu-24.04`, reboot, then install **Docker Desktop** (WSL2 backend,
-   enable integration for Ubuntu-24.04). Keep your NVIDIA Windows driver current.
-2. Clone this repo **inside WSL** (`~/amr-dev`), not under `C:\`.
-3. In the WSL shell run `./dev.sh`, or from PowerShell `.\dev.ps1`.
+### 2. Run the SocketCAN Fault-Injection Demo (`vcan0`, no physical hardware required)
 
-GUI uses WSLg; rendering goes through Mesa's D3D12 backend on `/dev/dxg` (on the Windows GPU).
-Limits on Windows: USB needs [usbipd-win](https://github.com/dorssel/usbipd-win) attach, and the stock
-WSL kernel may lack SocketCAN or some USB-serial drivers. Host networking reaches other containers
-and WSL, not your LAN, unless WSL mirrored networking is enabled (matters for PC <-> Jetson DDS).
+```bash
+# Terminal 1: bring up virtual CAN and start the virtual MCU plant
+sudo ip link add dev vcan0 type vcan && sudo ip link set up vcan0
+ros2 run amr_hardware vcan_mcu_sim --ros-args -p can_interface:=vcan0
 
-## Runtime settings (what the overlays apply)
+# Terminal 2: launch ROS 2 control + EKF + safety + RViz2 over SocketCAN
+ros2 launch amr_bringup amr.launch.py use_sim:=false can_interface:=vcan0
 
-| Need | How it is done |
-|---|---|
-| GPU (Linux) | `compose.nvidia.yaml`: nvidia device reservation, `NVIDIA_VISIBLE_DEVICES/DRIVER_CAPABILITIES=all`, PRIME offload vars |
-| Display | `/tmp/.X11-unix` + `DISPLAY` (+ WSLg mounts on Windows), Qt forced to xcb |
-| Network/IPC | `network_mode: host`, `ipc: host` |
-| Hardware | `compose.hw.yaml`: `privileged` + `/dev:/dev` + `/run/udev` (hotplug works). Disable with `AMR_HW=0` for sim-only |
-| Permissions | container user = your UID/GID, plus host `video/render/dialout|uucp/input` GIDs |
-| Middleware | `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`, config in `docker/cyclonedds.xml` |
+# Terminal 3: inspect CAN frames, /diagnostics, and inject live faults
+candump vcan0
+ros2 topic echo /diagnostics
+ros2 param set /vcan_mcu_sim inject_can_drop true     # triggers CAN timeout + E-STOP
+ros2 param set /vcan_mcu_sim inject_can_drop false
+ros2 service call /safety/reset std_srvs/srv/Trigger {}
+```
 
-Real hardware: copy `host/99-amr-devices.rules.example` to the host's `/etc/udev/rules.d/`, fill in
-your serial numbers, and `/dev/amr_mcu` / `/dev/amr_lidar` will appear in the container.
+### 3. Flash the ESP32 MCU (`firmware/esp32_amr_mcu`)
 
-## Commands
+```bash
+cd firmware/esp32_amr_mcu
+idf.py set-target esp32
+idf.py build
+idf.py -p /dev/ttyUSB0 flash monitor
+```
 
-`./dev.sh [shell|build [--no-cache]|up|down|status|exec <cmd>|doctor [--sim]]`
+---
+
+## Container Setup Notes (Linux & Windows WSL2)
+
+- **Linux (Arch/CachyOS/Ubuntu)**: Install `docker`, `docker-compose`, `nvidia-container-toolkit`, and `xorg-xhost`. `./dev.sh` auto-detects NVIDIA GPUs and runs `xhost +local:docker`. Force GPU mode with `AMR_GPU=none ./dev.sh` or `AMR_GPU=nvidia ./dev.sh`.
+- **Windows 11 (WSL2)**: Clone inside WSL (`~/...`), run `./dev.sh` from WSL or `.\dev.ps1` from PowerShell. GUI runs via WSLg.
+- **Physical Hardware**: Copy `host/99-amr-devices.rules.example` to `/etc/udev/rules.d/` on the host and bring up `can0` (`sudo ip link set can0 up type can bitrate 500000`).
+- **Helper commands**: `./dev.sh [shell|build [--no-cache]|up|down|status|exec <cmd>|doctor [--sim]]`
