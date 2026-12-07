@@ -36,6 +36,7 @@ services:
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ./workspace:/home/dev/ws
+      - ./docker/cyclonedds.xml:/etc/amr/cyclonedds.xml:ro
       - ccache:/home/dev/.ccache
       - gz-cache:/home/dev/.gz
 

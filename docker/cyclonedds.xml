@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<!-- CycloneDDS defaults for host networking. To pin a NIC (e.g. PC <-> Jetson
-     over Ethernet), replace autodetermine with: <NetworkInterface name="enp3s0"/> -->
+<!-- CycloneDDS defaults to loopback (lo) for reliable single-host sim & dev.
+     For multi-host PC <-> Jetson DDS over Ethernet, change "lo" to your NIC (e.g. "enp3s0"). -->
 <CycloneDDS xmlns="https://cdds.io/config">
   <Domain id="any">
     <General>
       <Interfaces>
-        <NetworkInterface autodetermine="true" priority="default" multicast="default"/>
+        <NetworkInterface name="lo"/>
       </Interfaces>
     </General>
     <Discovery>

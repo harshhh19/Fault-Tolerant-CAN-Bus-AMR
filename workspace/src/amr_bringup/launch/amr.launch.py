@@ -5,6 +5,7 @@ from launch.actions import (
     DeclareLaunchArgument,
     IncludeLaunchDescription,
     RegisterEventHandler,
+    SetEnvironmentVariable,
 )
 from launch.conditions import IfCondition, UnlessCondition
 from launch.event_handlers import OnProcessExit
@@ -13,7 +14,7 @@ from launch.substitutions import (
     Command,
     FindExecutable,
     LaunchConfiguration,
-    PathJoinSubstitution,
+    PythonExpression,
 )
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -29,6 +30,9 @@ def generate_launch_description():
     can_timeout_ms = LaunchConfiguration("can_timeout_ms")
     slam = LaunchConfiguration("slam")
     nav = LaunchConfiguration("nav")
+    explore = LaunchConfiguration("explore")
+    world = LaunchConfiguration("world")
+    map_yaml = LaunchConfiguration("map")
     rviz = LaunchConfiguration("rviz")
     headless = LaunchConfiguration("headless")
 
@@ -36,9 +40,37 @@ def generate_launch_description():
     ekf_yaml = os.path.join(pkg_bringup, "config", "ekf.yaml")
     twist_mux_yaml = os.path.join(pkg_bringup, "config", "twist_mux.yaml")
     gz_bridge_yaml = os.path.join(pkg_bringup, "config", "gz_bridge.yaml")
-    nav2_yaml = os.path.join(pkg_bringup, "config", "nav2_params.yaml")
+    nav2_warehouse_yaml = os.path.join(pkg_bringup, "config", "nav2_params.yaml")
+    nav2_maze_yaml = os.path.join(pkg_bringup, "config", "nav2_maze_params.yaml")
+    nav2_yaml = PythonExpression(
+        [
+            "'",
+            nav2_maze_yaml,
+            "' if ('",
+            slam,
+            "' == 'true' or '",
+            world,
+            "' == 'maze') else '",
+            nav2_warehouse_yaml,
+            "'",
+        ]
+    )
+    default_map_yaml = os.path.join(pkg_bringup, "maps", "warehouse_map.yaml")
+    slam_yaml = os.path.join(pkg_bringup, "config", "slam_params.yaml")
     rviz_config = os.path.join(pkg_bringup, "config", "amr.rviz")
-    world_sdf = os.path.join(pkg_bringup, "worlds", "amr_warehouse.sdf")
+    warehouse_sdf = os.path.join(pkg_bringup, "worlds", "amr_warehouse.sdf")
+    maze_sdf = os.path.join(pkg_bringup, "worlds", "amr_maze.sdf")
+    world_sdf = PythonExpression(
+        [
+            "'",
+            maze_sdf,
+            "' if '",
+            world,
+            "' == 'maze' else '",
+            warehouse_sdf,
+            "'",
+        ]
+    )
     urdf_xacro = os.path.join(pkg_bringup, "urdf", "amr.urdf.xacro")
 
     robot_description_content = Command(
@@ -69,8 +101,14 @@ def generate_launch_description():
     )
 
     # ---- Simulation (Gazebo Harmonic + Bridge + Spawn) ----------------------
+    set_gz_ip = SetEnvironmentVariable(
+        name="GZ_IP",
+        value="127.0.0.1",
+        condition=IfCondition(use_sim),
+    )
+
     gz_args = [
-        "-r ",
+        PythonExpression(["'-s -r ' if '", headless, "' == 'true' else '-r '"]),
         world_sdf,
     ]
     gz_sim_gui = IncludeLaunchDescription(
@@ -91,11 +129,13 @@ def generate_launch_description():
             "-name",
             "amr",
             "-x",
-            "0.0",
+            PythonExpression(["'-0.8' if '", world, "' == 'maze' else '0.0'"]),
             "-y",
-            "0.0",
+            PythonExpression(["'-7.0' if '", world, "' == 'maze' else '0.0'"]),
             "-z",
-            "0.1",
+            "0.05",
+            "-Y",
+            PythonExpression(["'1.5708' if '", world, "' == 'maze' else '0.0'"]),
         ],
         condition=IfCondition(use_sim),
     )
@@ -174,7 +214,7 @@ def generate_launch_description():
         ],
     )
 
-    # ---- Optional SLAM Toolbox & Nav2 ---------------------------------------
+    # ---- Optional SLAM Toolbox, AMCL Localization & Nav2 --------------------
     slam_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(
@@ -183,8 +223,25 @@ def generate_launch_description():
                 "online_async_launch.py",
             )
         ),
-        launch_arguments={"use_sim_time": use_sim}.items(),
+        launch_arguments={
+            "use_sim_time": use_sim,
+            "slam_params_file": slam_yaml,
+        }.items(),
         condition=IfCondition(slam),
+    )
+
+    localization_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(pkg_nav2, "launch", "localization_launch.py")
+        ),
+        launch_arguments={
+            "map": map_yaml,
+            "use_sim_time": use_sim,
+            "params_file": nav2_yaml,
+        }.items(),
+        condition=IfCondition(
+            PythonExpression(["'", nav, "' == 'true' and '", slam, "' == 'false'"])
+        ),
     )
 
     nav2_launch = IncludeLaunchDescription(
@@ -206,6 +263,20 @@ def generate_launch_description():
         parameters=[{"use_sim_time": use_sim}],
         condition=IfCondition(rviz),
         output="screen",
+    )
+
+    frontier_explorer_node = Node(
+        package="amr_bringup",
+        executable="frontier_explorer_node.py",
+        name="frontier_explorer_node",
+        output="screen",
+        parameters=[
+            {
+                "use_sim_time": use_sim,
+                "map_save_path": "/home/dev/ws/src/amr_bringup/maps/maze_map",
+            }
+        ],
+        condition=IfCondition(explore),
     )
 
     return LaunchDescription(
@@ -236,6 +307,21 @@ def generate_launch_description():
                 description="Launch Nav2 navigation stack",
             ),
             DeclareLaunchArgument(
+                "explore",
+                default_value="false",
+                description="Launch autonomous frontier_explorer_node",
+            ),
+            DeclareLaunchArgument(
+                "world",
+                default_value="warehouse",
+                description="Gazebo world preset: 'warehouse' (amr_warehouse.sdf) or 'maze' (amr_maze.sdf)",
+            ),
+            DeclareLaunchArgument(
+                "map",
+                default_value=default_map_yaml,
+                description="Full path to map YAML file for AMCL localization when slam:=false nav:=true",
+            ),
+            DeclareLaunchArgument(
                 "rviz",
                 default_value="true",
                 description="Launch RViz2 visualization",
@@ -243,8 +329,9 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "headless",
                 default_value="false",
-                description="Reserved for headless sim extensions",
+                description="true: run Gazebo server-only (-s) without GUI",
             ),
+            set_gz_ip,
             robot_state_publisher,
             gz_sim_gui,
             gz_spawn_entity,
@@ -256,7 +343,9 @@ def generate_launch_description():
             ekf_node,
             safety_supervisor_node,
             slam_launch,
+            localization_launch,
             nav2_launch,
             rviz_node,
+            frontier_explorer_node,
         ]
     )

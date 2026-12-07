@@ -1,18 +1,23 @@
 twist_mux:
   ros__parameters:
+    use_stamped: true
     topics:
       safety:
         topic: /cmd_vel_safety
-        timeout: 0.5
+        timeout: 0.15
         priority: 255
       teleop:
         topic: /cmd_vel_teleop
-        timeout: 0.5
+        timeout: 0.15
         priority: 100
       navigation:
-        topic: /cmd_vel_nav
-        timeout: 0.5
+        topic: /cmd_vel
+        timeout: 0.15
         priority: 50
+      idle:
+        topic: /cmd_vel_idle
+        timeout: 0.5
+        priority: 1
     locks:
       estop:
         topic: /safety/estop

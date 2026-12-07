@@ -6,7 +6,7 @@
 
 #include "diagnostic_msgs/msg/diagnostic_array.hpp"
 #include "diagnostic_msgs/msg/diagnostic_status.hpp"
-#include "geometry_msgs/msg/twist.hpp"
+#include "geometry_msgs/msg/twist_stamped.hpp"
 #include "lifecycle_msgs/msg/state.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -47,7 +47,8 @@ public:
     startup_grace_sec_ = get_parameter("startup_grace_sec").as_double();
 
     estop_pub_ = create_publisher<std_msgs::msg::Bool>("/safety/estop", 10);
-    cmd_safety_pub_ = create_publisher<geometry_msgs::msg::Twist>("/cmd_vel_safety", 10);
+    cmd_safety_pub_ = create_publisher<geometry_msgs::msg::TwistStamped>("/cmd_vel_safety", 10);
+    cmd_idle_pub_ = create_publisher<geometry_msgs::msg::TwistStamped>("/cmd_vel_idle", 10);
     diag_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics", 10);
 
     scan_sub_ = create_subscription<sensor_msgs::msg::LaserScan>(
@@ -62,7 +63,9 @@ public:
       [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
         last_odom_time_ = now();
         odom_seen_ = true;
-        last_odom_cov_xx_ = msg->pose.covariance[0];
+        // odom-frame EKF fuses velocities, so pose covariance grows unboundedly over time;
+        // monitor twist linear.x variance instead to detect filter/sensor divergence.
+        last_odom_cov_xx_ = msg->twist.covariance[0];
       });
 
     wheel_odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
@@ -114,6 +117,7 @@ public:
   {
     estop_pub_->on_activate();
     cmd_safety_pub_->on_activate();
+    cmd_idle_pub_->on_activate();
     diag_pub_->on_activate();
 
     activate_time_ = now();
@@ -131,6 +135,7 @@ public:
     timer_.reset();
     estop_pub_->on_deactivate();
     cmd_safety_pub_->on_deactivate();
+    cmd_idle_pub_->on_deactivate();
     diag_pub_->on_deactivate();
     return CallbackReturn::SUCCESS;
   }
@@ -158,11 +163,13 @@ private:
       latch_fault("LiDAR /scan timeout (> " + std::to_string(lidar_timeout_sec_) + " s)");
     }
 
-    // 2. EKF Odometry timeout & covariance explosion check
+    // 2. EKF Odometry timeout & twist covariance divergence check
     if ((odom_seen_ || past_grace) && (t - last_odom_time_).seconds() > odom_timeout_sec_) {
       latch_fault("EKF /odometry/filtered timeout");
-    } else if (odom_seen_ && last_odom_cov_xx_ > max_odom_cov_xx_) {
-      latch_fault("EKF covariance exceeded threshold");
+    } else if (odom_seen_ &&
+      (!std::isfinite(last_odom_cov_xx_) || last_odom_cov_xx_ > max_odom_cov_xx_))
+    {
+      latch_fault("EKF twist covariance exceeded threshold");
     }
 
     // 3. Wheel slip detection: compare wheel odom yaw-rate vs IMU yaw-rate
@@ -193,9 +200,14 @@ private:
     estop_msg.data = fault_latched_;
     estop_pub_->publish(estop_msg);
 
+    geometry_msgs::msg::TwistStamped zero_twist;
+    zero_twist.header.stamp = t;
+    zero_twist.header.frame_id = "base_footprint";
     if (fault_latched_) {
-      geometry_msgs::msg::Twist zero_twist;
       cmd_safety_pub_->publish(zero_twist);
+    } else {
+      // 10 Hz lowest-priority keepalive so diff_drive_controller never sees stale stamps when idle
+      cmd_idle_pub_->publish(zero_twist);
     }
 
     // Publish supervisor diagnostics
@@ -245,7 +257,8 @@ private:
   rclcpp::Time last_can_diag_time_;
 
   rclcpp_lifecycle::LifecyclePublisher<std_msgs::msg::Bool>::SharedPtr estop_pub_;
-  rclcpp_lifecycle::LifecyclePublisher<geometry_msgs::msg::Twist>::SharedPtr cmd_safety_pub_;
+  rclcpp_lifecycle::LifecyclePublisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_safety_pub_;
+  rclcpp_lifecycle::LifecyclePublisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_idle_pub_;
   rclcpp_lifecycle::LifecyclePublisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_pub_;
 
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;

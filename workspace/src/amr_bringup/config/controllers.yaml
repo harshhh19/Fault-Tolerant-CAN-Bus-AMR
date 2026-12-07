@@ -31,7 +31,7 @@ diff_drive_controller:
     enable_odom_tf: false
 
     cmd_vel_timeout: 0.25
-    use_stamped_vel: false
+    # ROS 2 Jazzy diff_drive_controller always expects geometry_msgs/msg/TwistStamped
 
     linear.x.has_velocity_limits: true
     linear.x.has_acceleration_limits: true
